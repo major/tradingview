@@ -18,7 +18,7 @@ Ranks each closed daily bar's relative volume against its recent history, with u
 
 ### 🟠 [RVOL Percentile Watch](rvol_percentile_watch/)
 
-Marks unusually high relative volume with orange circles above closed price bars. Select a minimum RVOL percentile and customize the historical lookback to control how frequently markers appear.
+Marks unusually high relative volume above closed price bars with orange circles by default. Customize the lookback, minimum percentile, and marker color and shape.
 
 ### 🔮 [Relative Strength Leadership](relative_strength_leadership/)
 

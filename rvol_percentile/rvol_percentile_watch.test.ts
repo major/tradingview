@@ -3,10 +3,12 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { Indicator, PineTS } from 'pinets';
 
-/** Optional overrides for the Watch's two inputs. */
+/** Optional overrides for the Watch's inputs. */
 type Inputs = Partial<{
     percentileLookback: number;
     minimumPercentile: number;
+    markerColor: string;
+    markerShape: string;
 }>;
 
 /** Plot data read from PineTS's untyped plot map. */
@@ -160,3 +162,23 @@ test('does not move markers when future bars are added or volumes are rescaled',
     assert.deepEqual(markerTimes(extended.slice(0, volumes.length)), expected);
     assert.deepEqual(markerTimes(await watchPoints(volumes.map(volume => volume * 10), inputs)), expected);
 });
+
+for (const [markerShape, expectedShape] of [
+    ['Circle', 'shape_circle'],
+    ['Triangle Up', 'shape_triangle_up'],
+    ['Diamond', 'shape_diamond'],
+    ['Cross', 'shape_cross'],
+    ['X Cross', 'shape_xcross'],
+]) {
+    /** Verify that the dropdown and color picker only change the marker's appearance. */
+    test(`uses the ${markerShape} shape and a custom marker color`, async () => {
+        const points = await watchPoints([...Array<number>(21).fill(100), 200, 600], {
+            percentileLookback: 1,
+            markerColor: '#2962FF',
+            markerShape,
+        });
+        assert.deepEqual(markerTimes(points), [firstOpen + 21 * day, firstOpen + 22 * day]);
+        assert.equal(points[22].options?.shape, expectedShape);
+        assert.equal(points[22].options?.color.toUpperCase(), '#2962FF');
+    });
+}

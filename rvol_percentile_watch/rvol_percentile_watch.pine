@@ -18,6 +18,9 @@ indicator('RVOL Percentile Watch', overlay = true, max_bars_back = 1000)
 percentileLookback = input.int(252, 'Percentile lookback', minval = 1, maxval = 1000, tooltip = 'Compare with this many preceding chart bars. On a daily stock chart, 252 bars is about one trading year.')
 minimumPercentile = input.int(95, 'Minimum percentile', options = [90, 95, 98, 99, 100], tooltip = 'Mark closed bars whose RVOL percentile is at or above this value.')
 
+markerColor = input.color(color.orange, 'Marker color', group = 'Marker')
+markerShape = input.string('Circle', 'Marker shape', options = ['Circle', 'Triangle Up', 'Diamond', 'Cross', 'X Cross'], group = 'Marker')
+
 // Match RVOL Percentile's default baseline and require every prior volume.
 const int rvolLookback = 20
 float rvol = na
@@ -49,4 +52,13 @@ if bar_index >= rvolLookback + percentileLookback and not na(rvol)
         percentile := 100.0 * lowerCount / percentileLookback
 
 showMarker = barstate.isconfirmed and not na(percentile) and percentile >= minimumPercentile
-plotshape(showMarker, title = 'High RVOL Percentile', style = shape.circle, location = location.abovebar, color = color.orange, size = size.tiny, editable = false, display = display.pane)
+
+// Translate the dropdown labels to Pine's shape constants.
+selectedShape = switch markerShape
+    'Triangle Up' => shape.triangleup
+    'Diamond' => shape.diamond
+    'Cross' => shape.cross
+    'X Cross' => shape.xcross
+    => shape.circle
+
+plotshape(showMarker, title = 'High RVOL Percentile', style = selectedShape, location = location.abovebar, color = markerColor, size = size.tiny, editable = false, display = display.pane)
