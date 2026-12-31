@@ -7,7 +7,7 @@
 | Setting | Default | Choices |
 | --- | ---: | --- |
 | Percentile lookback | 252 | 1–1,000 preceding chart bars |
-| Minimum percentile | 95 | 90, 95, 98, 99, 100 |
+| Minimum percentile | 99 | 90, 95, 98, 99, 100 |
 | Marker color | Orange | TradingView color picker |
 | Marker shape | Circle | Circle, Triangle Up, Diamond, Cross, X Cross |
 

@@ -16,7 +16,7 @@
 indicator('RVOL Percentile Watch', overlay = true, max_bars_back = 1000)
 
 percentileLookback = input.int(252, 'Percentile lookback', minval = 1, maxval = 1000, tooltip = 'Compare with this many preceding chart bars. On a daily stock chart, 252 bars is about one trading year.')
-minimumPercentile = input.int(95, 'Minimum percentile', options = [90, 95, 98, 99, 100], tooltip = 'Mark closed bars whose RVOL percentile is at or above this value.')
+minimumPercentile = input.int(99, 'Minimum percentile', options = [90, 95, 98, 99, 100], tooltip = 'Mark closed bars whose RVOL percentile is at or above this value.')
 
 markerColor = input.color(color.orange, 'Marker color', group = 'Marker')
 markerShape = input.string('Circle', 'Marker shape', options = ['Circle', 'Triangle Up', 'Diamond', 'Cross', 'X Cross'], group = 'Marker')

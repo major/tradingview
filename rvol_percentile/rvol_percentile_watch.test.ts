@@ -96,7 +96,7 @@ for (const percentileLookback of [1, 50, 100, 252, 1000]) {
         const lookback = percentileLookback === 252 ? {} : { percentileLookback };
         const expected = await runPlot(percentileSource, 'RVOL Percentile', volumes, lookback);
         const expectedTimes = expected
-            .filter(point => typeof point.value === 'number' && point.value >= 95)
+            .filter(point => typeof point.value === 'number' && point.value >= 99)
             .map(point => point.time);
         assert.ok(expectedTimes.length > 0, 'fixture must contain qualifying events');
         assert.deepEqual(markerTimes(await watchPoints(volumes, lookback)), expectedTimes);
@@ -155,7 +155,7 @@ test('marks only closed qualifying bars with a tiny orange circle above the bar'
 /** Verify that future data and positive volume scaling leave existing markers in place. */
 test('does not move markers when future bars are added or volumes are rescaled', async () => {
     const volumes = seededVolumes(160);
-    const inputs = { percentileLookback: 50 };
+    const inputs = { percentileLookback: 50, minimumPercentile: 95 };
     const expected = markerTimes(await watchPoints(volumes, inputs));
     assert.ok(expected.length > 0, 'fixture must contain qualifying events');
     const extended = await watchPoints([...volumes, 1e12, 1, 1e14], inputs);
