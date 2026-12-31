@@ -17,6 +17,11 @@ indicator('RVOL Percentile', overlay = false, max_bars_back = 1000)
 
 rvolLookback = input.int(20, 'RVOL lookback', minval = 1, maxval = 252, tooltip = 'Average exactly this many preceding chart bars. Intended for daily stock and ETF charts.')
 percentileLookback = input.int(252, 'Percentile lookback', minval = 1, maxval = 1000, tooltip = 'Rank against exactly this many preceding RVOL readings. Equal values do not count.')
+unusualThreshold = input.float(95.0, 'Unusual threshold', minval = 0.0, maxval = 100.0, tooltip = 'First percentile considered unusual. Must be below the extreme threshold.')
+extremeThreshold = input.float(98.0, 'Extreme threshold', minval = 0.0, maxval = 100.0, tooltip = 'First percentile considered extreme.')
+
+if unusualThreshold >= extremeThreshold
+    runtime.error('The unusual threshold must be below the extreme threshold.')
 
 // A gap invalidates the entire baseline; zero is a valid observation.
 float rvol = na
@@ -47,5 +52,20 @@ if bar_index >= rvolLookback + percentileLookback and not na(rvol)
     if completeWindow
         percentile := 100.0 * lowerCount / percentileLookback
 
-plot(barstate.isconfirmed ? percentile : na, title = 'RVOL Percentile', style = plot.style_columns)
-plot(barstate.isconfirmed ? rvol : na, title = 'Raw RVOL', display = display.data_window)
+// Classify the confirmed reading once for both column color and alerts.
+confirmedPercentile = barstate.isconfirmed ? percentile : na
+isExtreme = not na(confirmedPercentile) and confirmedPercentile >= extremeThreshold
+isUnusual = not na(confirmedPercentile) and confirmedPercentile >= unusualThreshold and not isExtreme
+columnColor = isExtreme ? #D9534F : isUnusual ? #D99A26 : #8A9099
+
+plot(confirmedPercentile, title = 'RVOL Percentile', color = columnColor, style = plot.style_columns)
+plot(barstate.isconfirmed ? rvol : na, title = 'Raw RVOL', color = na, display = display.data_window, editable = false)
+
+// Subtle endpoints keep the full range visible even without valid columns.
+hline(100, title = 'Percentile ceiling', color = color.new(color.gray, 80), editable = false)
+hline(0, title = 'Percentile floor', color = color.new(color.gray, 80), editable = false)
+hline(unusualThreshold, title = 'Unusual threshold', color = #D99A26)
+hline(extremeThreshold, title = 'Extreme threshold', color = #D9534F)
+
+alertcondition(isUnusual, title = 'Unusual RVOL', message = '{{ticker}} [{{interval}}]: unusual relative volume at bar close.')
+alertcondition(isExtreme, title = 'Extreme RVOL', message = '{{ticker}} [{{interval}}]: extreme relative volume at bar close.')

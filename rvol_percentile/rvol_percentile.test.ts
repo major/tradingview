@@ -45,12 +45,13 @@ function reference(volumes: Series, n: number, m: number) {
     return { raw, percentile };
 }
 
-/** Execute the unchanged production source against local candles. */
+/** Execute unchanged Pine and capture alert eligibility for every synthetic bar. */
 async function runIndicator(volumes: Series, inputs: Inputs = {}) {
     const indicator = new Indicator(source);
     Object.assign(indicator.input, inputs);
-    const bars = makeBars(volumes);
-    return new PineTS(bars, 'TEST', 'D').run(indicator);
+    const pine = new PineTS(makeBars(volumes), 'TEST', 'D');
+    pine.setAlertMode('all');
+    return pine.run(indicator);
 }
 
 /** Require a complete aligned plot before returning its points. */
@@ -167,4 +168,61 @@ test('the same raw RVOL can rank differently across histories', async () => {
     assert.equal(high.raw[4], 2);
     assert.equal(low.percentile[4], 100);
     assert.equal(high.percentile[4], 0);
+});
+
+/** Build M=100 historical RVOLs: some equal to 1, the rest tied with the final 2. */
+function thresholdVolumes(lowerCount: number) {
+    const volumes = Array<number>(lowerCount + 1).fill(10);
+    while (volumes.length <= 101) {
+        volumes.push(volumes[volumes.length - 1] * 2);
+    }
+    return volumes;
+}
+
+for (const { rank, color, alert, thresholds } of [
+    { rank: 94, color: '#8A9099' },
+    { rank: 95, color: '#D99A26', alert: 'Unusual RVOL' },
+    { rank: 97, color: '#D99A26', alert: 'Unusual RVOL' },
+    { rank: 98, color: '#D9534F', alert: 'Extreme RVOL' },
+    { rank: 100, color: '#D9534F', alert: 'Extreme RVOL' },
+    { rank: 0, color: '#D99A26', alert: 'Unusual RVOL', thresholds: { unusualThreshold: 0, extremeThreshold: 100 } },
+    { rank: 70, color: '#D9534F', alert: 'Extreme RVOL', thresholds: { unusualThreshold: 50, extremeThreshold: 70 } },
+]) {
+    test(`classifies percentile ${rank} with ${thresholds ? 'custom' : 'default'} thresholds`, async () => {
+        const volumes = thresholdVolumes(rank);
+        const context = await runIndicator(volumes, { rvolLookback: 1, percentileLookback: 100, ...thresholds });
+        const points = plotPoints(context, 'RVOL Percentile', volumes.length);
+        assert.equal(points[101].value, rank);
+        assert.equal(points[101].options.color.toUpperCase(), color);
+        assert.deepEqual(context.alerts.map(event => [event.title, event.bar_index]), alert ? [[alert, 101]] : []);
+    });
+}
+
+for (const [unusual, extreme] of [[95, 95], [98, 95]]) {
+    test(`rejects unusual ${unusual} and extreme ${extreme} thresholds`, async () => {
+        await assert.rejects(runIndicator([10], {
+            unusualThreshold: unusual,
+            extremeThreshold: extreme,
+        }), /unusual threshold must be below the extreme threshold/i);
+    });
+}
+
+test('the unfinished bar stays hidden, then alerts at close on consecutive qualifying bars', async t => {
+    const volumes = [10, 10, 20, 60];
+    const inputs = { rvolLookback: 1, percentileLookback: 1 };
+    const finalClose = makeBars(volumes)[3].closeTime;
+    const clock = t.mock.method(Date, 'now', () => finalClose - 1);
+    const openContext = await runIndicator(volumes, inputs);
+    assertReadings(readings(openContext, volumes.length), {
+        raw: [NaN, 1, 2, NaN],
+        percentile: [NaN, NaN, 100, NaN],
+    });
+    assert.deepEqual(openContext.alerts.map(event => [event.title, event.bar_index]), [['Extreme RVOL', 2]]);
+
+    clock.mock.mockImplementation(() => finalClose);
+    const closedContext = await runIndicator(volumes, inputs);
+    assertReadings(readings(closedContext, volumes.length), reference(volumes, 1, 1));
+    assert.deepEqual(closedContext.alerts.map(event => [event.title, event.bar_index]), [
+        ['Extreme RVOL', 2], ['Extreme RVOL', 3],
+    ]);
 });
