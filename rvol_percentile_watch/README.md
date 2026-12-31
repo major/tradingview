@@ -8,6 +8,7 @@
 | --- | ---: | --- |
 | Percentile lookback | 252 | 1–1,000 preceding chart bars |
 | Minimum percentile | 99 | 90, 95, 98, 99, 100 |
+| Exclude earnings days | Unchecked | Hide markers on earnings dates |
 | Marker color | Orange | TradingView color picker |
 | Marker shape | Circle | Circle, Triangle Up, Diamond, Cross, X Cross |
 
@@ -21,11 +22,13 @@
 
 The cutoff is inclusive. With short lookbacks, several settings can select the same bars because ranks change in steps of `100 / lookback`.
 
+**Exclude earnings days** hides markers for the full exchange-local date on daily and intraday charts. It uses TradingView's reported and next scheduled earnings dates. If a release date wasn't available in advance, that day's intraday markers can still appear live and be hidden after a reload. Symbols without earnings data and charts above the daily timeframe are unaffected.
+
 ## How it works
 
 1. **Relative volume (RVOL):** Divide a bar's volume by the mean volume of its preceding 20 bars. Each historical RVOL uses its own 20-bar baseline.
 2. **Percentile:** Find the percentage of preceding RVOL readings strictly below the current RVOL. The current bar is excluded from both lookbacks. Ties do not count.
-3. **Marker:** At bar close, draw the selected shape and color if the percentile meets or exceeds the cutoff. Consecutive qualifying bars each get a marker.
+3. **Marker:** At bar close, draw the selected shape and color if the percentile meets or exceeds the cutoff and the earnings filter permits it. The filter only hides markers; earnings-day bars still count in both lookbacks.
 
 The first possible marker is on chart bar `20 + percentile lookback + 1` (the 273rd bar at the default). Both windows require consecutive valid chart bars. A missing or negative volume invalidates any calculation that needs it. Zero volume is valid when the preceding average is positive; a zero average makes RVOL unavailable.
 
@@ -40,12 +43,13 @@ npm --prefix rvol_percentile ci
 npm --prefix rvol_percentile test
 ```
 
-The offline tests execute both Pine scripts on synthetic bars and compare marker timestamps against the original percentile readings. They also exercise cutoff boundaries, ties, invalid volume, warm-up, and simulated bar closure.
+The offline tests execute both Pine scripts on synthetic bars and compare marker timestamps against the original percentile readings. They also exercise cutoff boundaries, ties, invalid volume, warm-up, simulated bar closure, and the filter with simulated earnings dates.
 
 ### TradingView checks
 
 - [ ] Compile in the Pine Editor and verify the orange circles appear above price bars with no separate pane.
 - [ ] Verify the defaults and choices above. Change the marker color and shape and check that the same bars remain marked. Change the lookback and check that raising the cutoff only removes markers.
 - [ ] Compare with RVOL Percentile using its 20-bar RVOL baseline and the same percentile lookback.
+- [ ] On a stock with a known earnings release, lower the cutoff or shorten the lookback to find qualifying bars on the release date. Toggle **Exclude earnings days** on daily and intraday charts; only markers on the earnings date should disappear. Verify that a symbol without earnings data is unaffected.
 - [ ] On a live chart, verify a qualifying marker appears only at bar close and consecutive qualifying bars each get a marker.
 - [ ] Check the 1,000-bar lookback on a chart with at least 1,021 bars.

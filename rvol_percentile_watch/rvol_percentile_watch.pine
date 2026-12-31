@@ -17,6 +17,7 @@ indicator('RVOL Percentile Watch', overlay = true, max_bars_back = 1000)
 
 percentileLookback = input.int(252, 'Percentile lookback', minval = 1, maxval = 1000, tooltip = 'Compare with this many preceding chart bars. On a daily stock chart, 252 bars is about one trading year.')
 minimumPercentile = input.int(99, 'Minimum percentile', options = [90, 95, 98, 99, 100], tooltip = 'Mark closed bars whose RVOL percentile is at or above this value.')
+excludeEarningsDays = input.bool(false, 'Exclude earnings days', tooltip = 'Hide markers on TradingView earnings dates on daily and intraday charts.')
 
 markerColor = input.color(color.orange, 'Marker color', group = 'Marker')
 markerShape = input.string('Circle', 'Marker shape', options = ['Circle', 'Triangle Up', 'Diamond', 'Cross', 'X Cross'], group = 'Marker')
@@ -51,7 +52,24 @@ if bar_index >= rvolLookback + percentileLookback and not na(rvol)
     if completeWindow
         percentile := 100.0 * lowerCount / percentileLookback
 
-showMarker = barstate.isconfirmed and not na(percentile) and percentile >= minimumPercentile
+// Calendar date in the exchange's time zone, including after-hours release times.
+exchangeDate(int stamp) =>
+    year(stamp) * 10000 + month(stamp) * 100 + dayofmonth(stamp)
+
+// Evaluated on daily bars; gaps distinguish releases from the last reported EPS.
+reportedEarningsDate() =>
+    reportedEPS = request.earnings(syminfo.tickerid, earnings.actual, gaps = barmerge.gaps_on, ignore_invalid_symbol = true)
+    not na(reportedEPS) ? exchangeDate(time) : int(na)
+
+bool isEarningsDay = false
+if excludeEarningsDays and (timeframe.isintraday or (timeframe.isdaily and timeframe.multiplier == 1))
+    // Project the historical event date across the full day, including bars before the release.
+    reportedDate = request.security(syminfo.tickerid, '1D', reportedEarningsDate(), lookahead = barmerge.lookahead_on)
+    scheduledTime = earnings.future_time
+    barDate = exchangeDate(time)
+    isEarningsDay := (not na(reportedDate) and reportedDate == barDate) or (not na(scheduledTime) and exchangeDate(scheduledTime) == barDate)
+
+showMarker = barstate.isconfirmed and not na(percentile) and percentile >= minimumPercentile and not isEarningsDay
 
 // Translate the dropdown labels to Pine's shape constants.
 selectedShape = switch markerShape

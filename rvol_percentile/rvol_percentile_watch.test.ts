@@ -7,6 +7,7 @@ import { Indicator, PineTS } from 'pinets';
 type Inputs = Partial<{
     percentileLookback: number;
     minimumPercentile: number;
+    excludeEarningsDays: boolean;
     markerColor: string;
     markerShape: string;
 }>;
@@ -25,24 +26,25 @@ const day = 86_400_000;
 const firstOpen = Date.UTC(2020, 0, 1);
 
 /** Build deterministic daily bars for both indicators. */
-function makeBars(volumes: number[]) {
+function makeBars(volumes: number[], barDuration = day) {
     return volumes.map((volume, index) => ({
         open: 100, high: 102, low: 99, close: 101, volume,
-        openTime: firstOpen + index * day,
-        closeTime: firstOpen + (index + 1) * day - 1,
+        openTime: firstOpen + index * barDuration,
+        closeTime: firstOpen + (index + 1) * barDuration - 1,
     }));
 }
 
 /** Execute unchanged Pine with optional UI input overrides. */
-async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}) {
+async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}, barDuration = day) {
     const indicator = new Indicator(source);
     Object.assign(indicator.input, inputs);
-    const context = await new PineTS(makeBars(volumes), 'TEST', 'D').run(indicator);
+    const timeframe = barDuration === day ? 'D' : String(barDuration / 60_000);
+    const context = await new PineTS(makeBars(volumes, barDuration), 'TEST', timeframe).run(indicator);
     const points: PlotPoint[] | undefined = context.plots[title]?.data;
     assert.ok(Array.isArray(points), `missing plot: ${title}`);
     assert.equal(points.length, volumes.length, title);
     for (const [index, point] of points.entries()) {
-        assert.equal(point.time, firstOpen + index * day, `${title} timestamp at ${index}`);
+        assert.equal(point.time, firstOpen + index * barDuration, `${title} timestamp at ${index}`);
     }
     return points;
 }
@@ -55,6 +57,32 @@ function watchPoints(volumes: number[], inputs: Inputs = {}) {
 /** Report marker timestamps only, excluding false and unavailable points. */
 function markerTimes(points: PlotPoint[]) {
     return points.filter(point => point.value === true || point.value === 1).map(point => point.time);
+}
+
+for (const { name, barDuration, reported, scheduled } of [
+    { name: 'daily reported earnings', barDuration: day, reported: true, scheduled: false },
+    { name: 'intraday reported earnings', barDuration: day / 2, reported: true, scheduled: false },
+    { name: 'intraday scheduled earnings', barDuration: day / 2, reported: false, scheduled: true },
+    { name: 'missing earnings data', barDuration: day, reported: false, scheduled: false },
+]) {
+    /** Verify that the optional filter hides only the event date and preserves the RVOL history. */
+    test(`filters ${name} only when enabled`, async () => {
+        const volumes = [...Array<number>(21).fill(100), 200, 600, 1_800, 5_400];
+        const earningsDate = firstOpen + 22 * barDuration;
+        // PineTS has no earnings feed. Supply the merged daily date (including carry-forward)
+        // and the scheduled release timestamp at the two TradingView data boundaries.
+        const source = watchSource
+            .replace(/request\.security\([^\n]+\)/, reported ? `(time >= ${earningsDate} ? exchangeDate(${earningsDate}) : int(na))` : 'int(na)')
+            .replace('earnings.future_time', scheduled ? String(earningsDate + 21 * 3_600_000) : 'int(na)');
+        const inputs = { percentileLookback: 1 };
+        const allTimes = [21, 22, 23, 24].map(index => firstOpen + index * barDuration);
+        const expected = reported || scheduled
+            ? allTimes.filter(time => time < earningsDate || time >= earningsDate + day)
+            : allTimes;
+        assert.deepEqual(markerTimes(await runPlot(source, markerTitle, volumes, inputs, barDuration)), allTimes);
+        const filtered = await runPlot(source, markerTitle, volumes, { ...inputs, excludeEarningsDays: true }, barDuration);
+        assert.deepEqual(markerTimes(filtered), expected);
+    });
 }
 
 /** Build 100 historical RVOLs of 0.9 or 1.1 followed by a final RVOL of 1. */
