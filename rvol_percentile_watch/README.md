@@ -1,0 +1,49 @@
+# RVOL Percentile Watch
+
+[RVOL Percentile Watch](rvol_percentile_watch.pine) draws a tiny orange circle above each closed price bar that meets the selected minimum RVOL percentile. Paste the script into TradingView's Pine Editor and select **Add to chart**. Start with a daily stock or ETF chart. Both lookbacks count bars on the current chart and use its session settings.
+
+## Settings
+
+| Setting | Default | Choices |
+| --- | ---: | --- |
+| Percentile lookback | 252 | 1–1,000 preceding chart bars |
+| Minimum percentile | 95 | 90, 95, 98, 99, 100 |
+
+| Minimum percentile | How to read it |
+| ---: | --- |
+| 90 | Roughly the top 10% |
+| 95 | Roughly the top 5% |
+| 98 | Roughly the top 2% |
+| 99 | Roughly the top 1% |
+| 100 | RVOL is strictly higher than every reading in the lookback |
+
+The cutoff is inclusive. With short lookbacks, several settings can select the same bars because ranks change in steps of `100 / lookback`.
+
+## How it works
+
+1. **Relative volume (RVOL):** Divide a bar's volume by the mean volume of its preceding 20 bars. Each historical RVOL uses its own 20-bar baseline.
+2. **Percentile:** Find the percentage of preceding RVOL readings strictly below the current RVOL. The current bar is excluded from both lookbacks. Ties do not count.
+3. **Marker:** At bar close, draw a circle if the percentile meets or exceeds the cutoff. Consecutive qualifying bars each get a circle.
+
+The first possible marker is on chart bar `20 + percentile lookback + 1` (the 273rd bar at the default). Both windows require consecutive valid chart bars. A missing or negative volume invalidates any calculation that needs it. Zero volume is valid when the preceding average is positive; a zero average makes RVOL unavailable.
+
+For percentile values, historical columns, and alerts, see [RVOL Percentile](../rvol_percentile/).
+
+## Verification
+
+From the repository root, use Node.js 24.12 or later:
+
+```sh
+npm --prefix rvol_percentile ci
+npm --prefix rvol_percentile test
+```
+
+The offline tests execute both Pine scripts on synthetic bars and compare marker timestamps against the original percentile readings. They also exercise cutoff boundaries, ties, invalid volume, warm-up, and simulated bar closure.
+
+### TradingView checks
+
+- [ ] Compile in the Pine Editor and verify the orange circles appear above price bars with no separate pane.
+- [ ] Verify there are two inputs with the defaults and choices above. Change the lookback and check that raising the cutoff only removes markers.
+- [ ] Compare with RVOL Percentile using its 20-bar RVOL baseline and the same percentile lookback.
+- [ ] On a live chart, verify a qualifying marker appears only at bar close and consecutive qualifying bars each get a marker.
+- [ ] Check the 1,000-bar lookback on a chart with at least 1,021 bars.

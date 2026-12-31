@@ -16,6 +16,10 @@ Watches for High Volume Close patterns and loaded-history volume records, with o
 
 Ranks each closed daily bar's relative volume against its recent history, with unusual and extreme volume thresholds and separate alerts.
 
+### 🟠 [RVOL Percentile Watch](rvol_percentile_watch/)
+
+Marks unusually high relative volume with orange circles above closed price bars. Select a minimum RVOL percentile and customize the historical lookback to control how frequently markers appear.
+
 ### 🔮 [Relative Strength Leadership](relative_strength_leadership/)
 
 Compares relative strength versus a benchmark symbol (default SPY) with fast and slow moving average crossovers. This indicator helps identify when a ticker is outperforming or underperforming the benchmark, revealing leadership and strength trends in the market.
