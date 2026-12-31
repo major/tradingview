@@ -12,6 +12,10 @@ Tracks IBD-style Power Trend start, Almost Power Trend watchlist, and stop condi
 
 Watches for High Volume Close patterns and loaded-history volume records, with optional zones, labels, and alerts.
 
+### 📊 [RVOL Percentile](rvol_percentile/)
+
+Ranks each closed daily bar's relative volume against its recent history, with unusual and extreme volume thresholds and separate alerts.
+
 ### 🔮 [Relative Strength Leadership](relative_strength_leadership/)
 
 Compares relative strength versus a benchmark symbol (default SPY) with fast and slow moving average crossovers. This indicator helps identify when a ticker is outperforming or underperforming the benchmark, revealing leadership and strength trends in the market.
