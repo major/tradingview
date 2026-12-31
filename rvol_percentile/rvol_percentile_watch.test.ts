@@ -8,6 +8,7 @@ type Inputs = Partial<{
     percentileLookback: number;
     minimumPercentile: number;
     excludeEarningsDays: boolean;
+    excludeNextSessionIfUnknown: boolean;
     markerColor: string;
     markerShape: string;
 }>;
@@ -26,25 +27,25 @@ const day = 86_400_000;
 const firstOpen = Date.UTC(2020, 0, 1);
 
 /** Build deterministic daily bars for both indicators. */
-function makeBars(volumes: number[], barDuration = day, startTime = firstOpen) {
-    return volumes.map((volume, index) => ({
-        open: 100, high: 102, low: 99, close: 101, volume,
-        openTime: startTime + index * barDuration,
-        closeTime: startTime + (index + 1) * barDuration - 1,
-    }));
+function makeBars(volumes: number[], barDuration = day, startTime = firstOpen, openTimes?: number[]) {
+    return volumes.map((volume, index) => {
+        const openTime = openTimes?.[index] ?? startTime + index * barDuration;
+        return { open: 100, high: 102, low: 99, close: 101, volume, openTime, closeTime: openTime + barDuration - 1 };
+    });
 }
 
 /** Execute unchanged Pine with optional UI input overrides. */
-async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}, barDuration = day, startTime = firstOpen) {
+async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}, barDuration = day, startTime = firstOpen, openTimes?: number[]) {
     const indicator = new Indicator(source);
     Object.assign(indicator.input, inputs);
     const timeframe = barDuration === day ? 'D' : String(barDuration / 60_000);
-    const context = await new PineTS(makeBars(volumes, barDuration, startTime), 'TEST', timeframe).run(indicator);
+    const bars = makeBars(volumes, barDuration, startTime, openTimes);
+    const context = await new PineTS(bars, 'TEST', timeframe).run(indicator);
     const points: PlotPoint[] | undefined = context.plots[title]?.data;
     assert.ok(Array.isArray(points), `missing plot: ${title}`);
     assert.equal(points.length, volumes.length, title);
     for (const [index, point] of points.entries()) {
-        assert.equal(point.time, startTime + index * barDuration, `${title} timestamp at ${index}`);
+        assert.equal(point.time, bars[index].openTime, `${title} timestamp at ${index}`);
     }
     return points;
 }
@@ -59,30 +60,48 @@ function markerTimes(points: PlotPoint[]) {
     return points.filter(point => point.value === true || point.value === 1).map(point => point.time);
 }
 
-for (const { name, barDuration, reported, scheduled } of [
-    { name: 'intraday reported earnings', barDuration: day / 2, reported: true, scheduled: false },
-    { name: 'intraday scheduled earnings', barDuration: day / 2, reported: false, scheduled: true },
-    { name: 'missing earnings data', barDuration: day, reported: false, scheduled: false },
-]) {
-    /** Verify that the optional filter hides only the event date and preserves the RVOL history. */
-    test(`filters ${name} only when enabled`, async () => {
-        const volumes = [...Array<number>(21).fill(100), 200, 600, 1_800, 5_400];
-        const earningsDate = firstOpen + 22 * barDuration;
-        // PineTS has no earnings feed. Supply the merged daily date (including carry-forward)
-        // and the scheduled release timestamp at the two TradingView data boundaries.
-        const source = watchSource
-            .replace(/request\.security\([^\n]+\)/, reported ? `(time >= ${earningsDate} ? exchangeDate(${earningsDate}) : int(na))` : 'int(na)')
-            .replace(/request\.earnings\([^\n]+\)/g, 'float(na)')
-            .replace('earnings.future_time', scheduled ? String(earningsDate + 21 * 3_600_000) : 'int(na)');
-        const inputs = { percentileLookback: 1 };
-        const allTimes = [21, 22, 23, 24].map(index => firstOpen + index * barDuration);
-        const expected = reported || scheduled
-            ? allTimes.filter(time => time < earningsDate || time >= earningsDate + day)
-            : allTimes;
-        assert.deepEqual(markerTimes(await runPlot(source, markerTitle, volumes, inputs, barDuration)), allTimes);
-        const filtered = await runPlot(source, markerTitle, volumes, { ...inputs, excludeEarningsDays: true }, barDuration);
-        assert.deepEqual(markerTimes(filtered), expected);
-    });
+for (const barDuration of [day, day / 2]) {
+    for (const { name, reported, scheduledHour, unknownFallback, daysHidden, releaseDate, untilNextSession = 3 * day } of [
+        { name: 'APPS-style after-close earnings without release time', reported: true, daysHidden: 2, releaseDate: Date.UTC(2026, 10, 9), untilNextSession: day },
+        { name: 'Friday earnings without release time', reported: true, daysHidden: 2 },
+        { name: 'reported earnings with release-date-only fallback', reported: true, unknownFallback: false, daysHidden: 1 },
+        { name: 'scheduled before-open earnings', reported: true, scheduledHour: 12, daysHidden: 1 },
+        { name: 'scheduled at the regular close', reported: false, scheduledHour: 20, unknownFallback: false, daysHidden: 2 },
+        { name: 'missing earnings data', reported: false, daysHidden: 0 },
+    ]) {
+        /** Check the report date and following session, including a Friday-to-Monday transition. */
+        test(`filters ${name} on ${barDuration === day ? 'daily' : 'intraday'} bars`, async () => {
+            const hour = 3_600_000;
+            const reportDay = releaseDate ?? Date.UTC(2026, 7, 7);
+            const nextSession = reportDay + untilNextSession;
+            const sessionDates = [reportDay, nextSession, nextSession + day];
+            const barsPerDay = day / barDuration;
+            const openTimes = [
+                ...Array.from({ length: 22 }, (_, index) => reportDay - (22 - index) * barDuration),
+                ...sessionDates.flatMap(date =>
+                    Array.from({ length: barsPerDay }, (_, index) => date + index * barDuration)),
+            ];
+            const volumes = openTimes.map((_, index) => index < 21 ? 100 : 200 * 3 ** (index - 21));
+            // Stub the provider calls, leaving the chart-date transitions and filter logic intact.
+            const regularClose = `(time - time % ${day} + ${20 * hour})`;
+            const source = watchSource
+                .replace(/request\.security\([^,\n]+, '1D', reportedEarningsDate\(\),[^\n]+\)/,
+                    reported ? `(time >= ${reportDay} ? exchangeDate(${reportDay}) : int(na))` : 'int(na)')
+                .replace(/request\.security\([^,\n]+, '1D', time_close,[^\n]+\)/, regularClose)
+                .replace(/\btime_close\b/g, regularClose)
+                .replace(/request\.earnings\([^\n]+\)/g, reported ? `(time == ${reportDay} ? 0.0 : float(na))` : 'float(na)')
+                .replace('earnings.future_time', scheduledHour === undefined ? 'int(na)' : String(reportDay + scheduledHour * hour));
+            const inputs: Inputs = { percentileLookback: 1 };
+            if (unknownFallback !== undefined) inputs.excludeNextSessionIfUnknown = unknownFallback;
+            const allTimes = openTimes.slice(21);
+            const expected = allTimes.filter(time => time < reportDay || time >= sessionDates[daysHidden]);
+            const unfiltered = await runPlot(source, markerTitle, volumes, inputs, barDuration, firstOpen, openTimes);
+            assert.deepEqual(markerTimes(unfiltered), allTimes);
+            const filtered = await runPlot(source, markerTitle, volumes,
+                { ...inputs, excludeEarningsDays: true }, barDuration, firstOpen, openTimes);
+            assert.deepEqual(markerTimes(filtered), expected);
+        });
+    }
 }
 
 for (const field of ['actual', 'standardized']) {
@@ -96,7 +115,7 @@ for (const field of ['actual', 'standardized']) {
             .replace(/request\.earnings\([^\n]*earnings\.(actual|standardized),[^\n]+\)/g, (_request, requestedField) =>
                 requestedField === field ? `(time == ${earningsDate} ? 0.0 : float(na))` : 'float(na)')
             .replace('earnings.future_time', 'int(na)');
-        const inputs = { percentileLookback: 1 };
+        const inputs = { percentileLookback: 1, excludeNextSessionIfUnknown: false };
         const unfiltered = await runPlot(source, markerTitle, volumes, inputs, day, startTime);
         assert.deepEqual(markerTimes(unfiltered), [earningsDate - day, earningsDate, earningsDate + day]);
         const filtered = await runPlot(source, markerTitle, volumes, { ...inputs, excludeEarningsDays: true }, day, startTime);

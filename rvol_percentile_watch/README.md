@@ -8,7 +8,8 @@
 | --- | ---: | --- |
 | Percentile lookback | 252 | 1–1,000 preceding chart bars |
 | Minimum percentile | 99 | 90, 95, 98, 99, 100 |
-| Exclude earnings days | Unchecked | Hide markers on earnings dates |
+| Exclude earnings days | Unchecked | Hide earnings-related markers on daily and intraday charts |
+| Include next session if release time is unknown | Checked | Also hide the next trading session when the release time is unavailable |
 | Marker color | Orange | TradingView color picker |
 | Marker shape | Circle | Circle, Triangle Up, Diamond, Cross, X Cross |
 
@@ -22,7 +23,9 @@
 
 The cutoff is inclusive. With short lookbacks, several settings can select the same bars because ranks change in steps of `100 / lookback`.
 
-**Exclude earnings days** hides markers for the full exchange-local date on daily and intraday charts. It uses TradingView's reported and next scheduled earnings dates. If a release date wasn't available in advance, that day's intraday markers can still appear live and be hidden after a reload. Symbols without earnings data and charts above the daily timeframe are unaffected.
+**Exclude earnings days** hides markers for the full exchange-local report date. If TradingView supplies a scheduled time at or after the regular close, it also hides markers for the next trading session, even across a weekend or market holiday. A scheduled release before the close hides markers only on the report date.
+
+Pine's historical earnings feed provides the date but not the release time. By default, both sessions are hidden for those reports, including historical morning releases. Turn off **Include next session if release time is unknown** to hide only the report date when the time is unavailable. If a release date wasn't available in advance, that day's intraday markers can still appear live and be hidden after a reload. Symbols without earnings data and charts above the daily timeframe are unaffected.
 
 ## How it works
 
@@ -50,7 +53,8 @@ The offline tests execute both Pine scripts on synthetic bars and compare marker
 - [ ] Compile in the Pine Editor and verify the orange circles appear above price bars with no separate pane.
 - [ ] Verify the defaults and choices above. Change the marker color and shape and check that the same bars remain marked. Change the lookback and check that raising the cutoff only removes markers.
 - [ ] Compare with RVOL Percentile using its 20-bar RVOL baseline and the same percentile lookback.
-- [ ] On a stock with a known earnings release, lower the cutoff or shorten the lookback to find qualifying bars on the release date. Toggle **Exclude earnings days** on daily and intraday charts; only markers on the earnings date should disappear. Verify that a symbol without earnings data is unaffected.
+- [ ] On a stock with a scheduled before-open release, lower the cutoff or shorten the lookback to find qualifying bars. Toggle **Exclude earnings days** on daily and intraday charts; only markers on the report date should disappear. Verify that a symbol without earnings data is unaffected.
 - [ ] On `NYSE:SITE` at `1D`, check July 29, 2026: a qualifying circle on the bar with TradingView's earnings icon should disappear when **Exclude earnings days** is checked.
+- [ ] On `NASDAQ:APPS` at `1D`, enable **Exclude earnings days** and leave **Include next session if release time is unknown** checked. Qualifying circles on August 5 and November 10, 2026, should disappear; these are the first sessions after the after-close releases.
 - [ ] On a live chart, verify a qualifying marker appears only at bar close and consecutive qualifying bars each get a marker.
 - [ ] Check the 1,000-bar lookback on a chart with at least 1,021 bars.
