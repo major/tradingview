@@ -14,6 +14,13 @@ type Inputs = Partial<{
 /** A source volume or calculated value; NaN represents Pine's missing value. */
 type Series = number[];
 
+/** The fields used from PineTS plot points, whose public plot map is untyped. */
+type PlotPoint = {
+    time: number;
+    value: number | null;
+    options: { color: string };
+};
+
 const source = await readFile(new URL('./rvol_percentile.pine', import.meta.url), 'utf8');
 const day = 86_400_000;
 const firstOpen = Date.UTC(2020, 0, 1);
@@ -56,13 +63,13 @@ async function runIndicator(volumes: Series, inputs: Inputs = {}) {
 
 /** Require a complete aligned plot before returning its points. */
 function plotPoints(context: Awaited<ReturnType<typeof runIndicator>>, title: string, length: number) {
-    const plot = context.plots[title];
-    assert.ok(plot, `missing plot: ${title}`);
-    assert.equal(plot.data.length, length, title);
-    for (const [index, point] of plot.data.entries()) {
+    const points: PlotPoint[] | undefined = context.plots[title]?.data;
+    assert.ok(Array.isArray(points), `missing plot data: ${title}`);
+    assert.equal(points.length, length, title);
+    for (const [index, point] of points.entries()) {
         assert.equal(point.time, firstOpen + index * day, `${title} timestamp at ${index}`);
     }
-    return plot.data;
+    return points;
 }
 
 /** Compare missing states exactly and finite readings within relative/absolute tolerance. */
