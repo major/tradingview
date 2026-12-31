@@ -56,18 +56,29 @@ if bar_index >= rvolLookback + percentileLookback and not na(rvol)
 exchangeDate(int stamp) =>
     year(stamp) * 10000 + month(stamp) * 100 + dayofmonth(stamp)
 
-// Evaluated on daily bars; gaps distinguish releases from the last reported EPS.
+// Gaps distinguish releases from the last reported EPS. Use either published EPS field.
+hasReportedEarnings() =>
+    symbol = ticker.standard(syminfo.tickerid)
+    actualEPS = request.earnings(symbol, earnings.actual, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    standardizedEPS = request.earnings(symbol, earnings.standardized, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    not na(actualEPS) or not na(standardizedEPS)
+
+// Evaluated on daily bars for intraday charts.
 reportedEarningsDate() =>
-    reportedEPS = request.earnings(syminfo.tickerid, earnings.actual, gaps = barmerge.gaps_on, ignore_invalid_symbol = true)
-    not na(reportedEPS) ? exchangeDate(time) : int(na)
+    hasReportedEarnings() ? exchangeDate(time) : int(na)
 
 bool isEarningsDay = false
 if excludeEarningsDays and (timeframe.isintraday or (timeframe.isdaily and timeframe.multiplier == 1))
-    // Project the historical event date across the full day, including bars before the release.
-    reportedDate = request.security(syminfo.tickerid, '1D', reportedEarningsDate(), lookahead = barmerge.lookahead_on)
-    scheduledTime = earnings.future_time
     barDate = exchangeDate(time)
-    isEarningsDay := (not na(reportedDate) and reportedDate == barDate) or (not na(scheduledTime) and exchangeDate(scheduledTime) == barDate)
+    if timeframe.isintraday
+        // Project the historical event date across the full day, including bars before the release.
+        reportedDate = request.security(syminfo.tickerid, '1D', reportedEarningsDate(), lookahead = barmerge.lookahead_on)
+        isEarningsDay := not na(reportedDate) and reportedDate == barDate
+    else
+        // On a daily chart the earnings request already aligns directly to the chart bar.
+        isEarningsDay := hasReportedEarnings()
+    scheduledTime = earnings.future_time
+    isEarningsDay := isEarningsDay or (not na(scheduledTime) and exchangeDate(scheduledTime) == barDate)
 
 showMarker = barstate.isconfirmed and not na(percentile) and percentile >= minimumPercentile and not isEarningsDay
 

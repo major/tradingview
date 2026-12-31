@@ -51,5 +51,6 @@ The offline tests execute both Pine scripts on synthetic bars and compare marker
 - [ ] Verify the defaults and choices above. Change the marker color and shape and check that the same bars remain marked. Change the lookback and check that raising the cutoff only removes markers.
 - [ ] Compare with RVOL Percentile using its 20-bar RVOL baseline and the same percentile lookback.
 - [ ] On a stock with a known earnings release, lower the cutoff or shorten the lookback to find qualifying bars on the release date. Toggle **Exclude earnings days** on daily and intraday charts; only markers on the earnings date should disappear. Verify that a symbol without earnings data is unaffected.
+- [ ] On `NYSE:SITE` at `1D`, check July 29, 2026: a qualifying circle on the bar with TradingView's earnings icon should disappear when **Exclude earnings days** is checked.
 - [ ] On a live chart, verify a qualifying marker appears only at bar close and consecutive qualifying bars each get a marker.
 - [ ] Check the 1,000-bar lookback on a chart with at least 1,021 bars.

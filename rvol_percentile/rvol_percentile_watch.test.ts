@@ -26,25 +26,25 @@ const day = 86_400_000;
 const firstOpen = Date.UTC(2020, 0, 1);
 
 /** Build deterministic daily bars for both indicators. */
-function makeBars(volumes: number[], barDuration = day) {
+function makeBars(volumes: number[], barDuration = day, startTime = firstOpen) {
     return volumes.map((volume, index) => ({
         open: 100, high: 102, low: 99, close: 101, volume,
-        openTime: firstOpen + index * barDuration,
-        closeTime: firstOpen + (index + 1) * barDuration - 1,
+        openTime: startTime + index * barDuration,
+        closeTime: startTime + (index + 1) * barDuration - 1,
     }));
 }
 
 /** Execute unchanged Pine with optional UI input overrides. */
-async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}, barDuration = day) {
+async function runPlot(source: string, title: string, volumes: number[], inputs: Inputs = {}, barDuration = day, startTime = firstOpen) {
     const indicator = new Indicator(source);
     Object.assign(indicator.input, inputs);
     const timeframe = barDuration === day ? 'D' : String(barDuration / 60_000);
-    const context = await new PineTS(makeBars(volumes, barDuration), 'TEST', timeframe).run(indicator);
+    const context = await new PineTS(makeBars(volumes, barDuration, startTime), 'TEST', timeframe).run(indicator);
     const points: PlotPoint[] | undefined = context.plots[title]?.data;
     assert.ok(Array.isArray(points), `missing plot: ${title}`);
     assert.equal(points.length, volumes.length, title);
     for (const [index, point] of points.entries()) {
-        assert.equal(point.time, firstOpen + index * barDuration, `${title} timestamp at ${index}`);
+        assert.equal(point.time, startTime + index * barDuration, `${title} timestamp at ${index}`);
     }
     return points;
 }
@@ -60,7 +60,6 @@ function markerTimes(points: PlotPoint[]) {
 }
 
 for (const { name, barDuration, reported, scheduled } of [
-    { name: 'daily reported earnings', barDuration: day, reported: true, scheduled: false },
     { name: 'intraday reported earnings', barDuration: day / 2, reported: true, scheduled: false },
     { name: 'intraday scheduled earnings', barDuration: day / 2, reported: false, scheduled: true },
     { name: 'missing earnings data', barDuration: day, reported: false, scheduled: false },
@@ -73,6 +72,7 @@ for (const { name, barDuration, reported, scheduled } of [
         // and the scheduled release timestamp at the two TradingView data boundaries.
         const source = watchSource
             .replace(/request\.security\([^\n]+\)/, reported ? `(time >= ${earningsDate} ? exchangeDate(${earningsDate}) : int(na))` : 'int(na)')
+            .replace(/request\.earnings\([^\n]+\)/g, 'float(na)')
             .replace('earnings.future_time', scheduled ? String(earningsDate + 21 * 3_600_000) : 'int(na)');
         const inputs = { percentileLookback: 1 };
         const allTimes = [21, 22, 23, 24].map(index => firstOpen + index * barDuration);
@@ -82,6 +82,25 @@ for (const { name, barDuration, reported, scheduled } of [
         assert.deepEqual(markerTimes(await runPlot(source, markerTitle, volumes, inputs, barDuration)), allTimes);
         const filtered = await runPlot(source, markerTitle, volumes, { ...inputs, excludeEarningsDays: true }, barDuration);
         assert.deepEqual(markerTimes(filtered), expected);
+    });
+}
+
+for (const field of ['actual', 'standardized']) {
+    /** Reproduce a daily earnings event that is missing from the daily projection. */
+    test(`excludes the July 29 SITE bar when only ${field} EPS is available directly`, async () => {
+        const earningsDate = Date.UTC(2026, 6, 29);
+        const startTime = earningsDate - 22 * day;
+        const volumes = [...Array<number>(21).fill(100), 200, 600, 1_800];
+        const source = watchSource
+            .replace(/request\.security\([^\n]+\)/, 'int(na)')
+            .replace(/request\.earnings\([^\n]*earnings\.(actual|standardized),[^\n]+\)/g, (_request, requestedField) =>
+                requestedField === field ? `(time == ${earningsDate} ? 0.0 : float(na))` : 'float(na)')
+            .replace('earnings.future_time', 'int(na)');
+        const inputs = { percentileLookback: 1 };
+        const unfiltered = await runPlot(source, markerTitle, volumes, inputs, day, startTime);
+        assert.deepEqual(markerTimes(unfiltered), [earningsDate - day, earningsDate, earningsDate + day]);
+        const filtered = await runPlot(source, markerTitle, volumes, { ...inputs, excludeEarningsDays: true }, day, startTime);
+        assert.deepEqual(markerTimes(filtered), [earningsDate - day, earningsDate + day]);
     });
 }
 
