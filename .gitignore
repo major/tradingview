@@ -167,3 +167,6 @@ pine-script-docs
 
 # Deepwork scratch state (not versioned)
 .slim/deepwork/
+
+# Node.js test dependencies
+node_modules/

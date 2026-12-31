@@ -1,0 +1,14 @@
+{
+  "name": "rvol-percentile-tests",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "test": "node --test rvol_percentile.test.ts"
+  },
+  "devDependencies": {
+    "pinets": "0.13.1"
+  }
+}
