@@ -1,0 +1,114 @@
+// Copyright 2026 Major Hayden
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//@version=6
+indicator('RVOL Percentile Watch', overlay = true, max_bars_back = 1000)
+
+percentileLookback = input.int(252, 'Percentile lookback', minval = 1, maxval = 1000, tooltip = 'Compare with this many preceding chart bars. On a daily stock chart, 252 bars is about one trading year.')
+minimumPercentile = input.int(99, 'Minimum percentile', options = [90, 95, 98, 99, 100], tooltip = 'Mark closed bars whose RVOL percentile is at or above this value.')
+excludeEarningsDays = input.bool(false, 'Exclude earnings days', tooltip = 'Hide markers on earnings dates and the next trading session after an after-close release, on daily and intraday charts.')
+excludeNextSessionIfUnknown = input.bool(true, 'Include next session if release time is unknown', tooltip = 'Pine does not provide a time for historical earnings releases. When excluding earnings, hide the next trading session as well unless a scheduled time places the release before the regular close.')
+
+markerColor = input.color(color.orange, 'Marker color', group = 'Marker')
+markerShape = input.string('Circle', 'Marker shape', options = ['Circle', 'Triangle Up', 'Diamond', 'Cross', 'X Cross'], group = 'Marker')
+
+// Match RVOL Percentile's default baseline and require every prior volume.
+const int rvolLookback = 20
+float rvol = na
+if bar_index >= rvolLookback and not na(volume) and volume >= 0
+    float priorVolumeSum = 0.0
+    for offset = 1 to rvolLookback
+        priorVolume = volume[offset]
+        if na(priorVolume) or priorVolume < 0
+            priorVolumeSum := na
+            break
+        priorVolumeSum += priorVolume
+    baseline = priorVolumeSum / rvolLookback
+    if not na(baseline) and baseline > 0
+        rvol := volume / baseline
+
+// Each prior RVOL uses its own baseline. Missing readings invalidate the window.
+float percentile = na
+if bar_index >= rvolLookback + percentileLookback and not na(rvol)
+    int lowerCount = 0
+    bool completeWindow = true
+    for offset = 1 to percentileLookback
+        priorRvol = rvol[offset]
+        if na(priorRvol)
+            completeWindow := false
+            break
+        if priorRvol < rvol
+            lowerCount += 1
+    if completeWindow
+        percentile := 100.0 * lowerCount / percentileLookback
+
+// Calendar date in the exchange's time zone, including after-hours release times.
+exchangeDate(int stamp) =>
+    year(stamp) * 10000 + month(stamp) * 100 + dayofmonth(stamp)
+
+// Gaps distinguish releases from the last reported EPS. Use either published EPS field.
+hasReportedEarnings() =>
+    symbol = ticker.standard(syminfo.tickerid)
+    actualEPS = request.earnings(symbol, earnings.actual, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    standardizedEPS = request.earnings(symbol, earnings.standardized, gaps = barmerge.gaps_on, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    not na(actualEPS) or not na(standardizedEPS)
+
+// Evaluated on daily bars for intraday charts.
+reportedEarningsDate() =>
+    hasReportedEarnings() ? exchangeDate(time) : int(na)
+
+bool hideEarningsMarker = false
+if excludeEarningsDays and (timeframe.isintraday or (timeframe.isdaily and timeframe.multiplier == 1))
+    barDate = exchangeDate(time)
+    bool reportedToday = false
+    int regularClose = time_close
+    if timeframe.isintraday
+        // Project the historical event date across the full day, including bars before the release.
+        reportedDate = request.security(syminfo.tickerid, '1D', reportedEarningsDate(), lookahead = barmerge.lookahead_on)
+        reportedToday := not na(reportedDate) and reportedDate == barDate
+        // Compare releases to the regular close even when the chart shows extended hours.
+        regularTicker = ticker.new(syminfo.prefix, syminfo.ticker, session.regular)
+        regularClose := request.security(regularTicker, '1D', time_close, lookahead = barmerge.lookahead_on, ignore_invalid_symbol = true)
+    else
+        // On a daily chart the earnings request already aligns directly to the chart bar.
+        reportedToday := hasReportedEarnings()
+
+    // Keep an earnings event for the rest of its date if it arrives during live trading.
+    newSession = barDate != barDate[1]
+    var bool reportedThisSession = false
+    reportedThisSession := reportedToday or (not newSession and reportedThisSession[1])
+
+    scheduledTime = earnings.future_time
+    scheduledToday = not na(scheduledTime) and exchangeDate(scheduledTime) == barDate
+    earningsToday = reportedThisSession or scheduledToday
+    hasReleaseTiming = scheduledToday and not na(regularClose) and exchangeDate(regularClose) == barDate
+    affectsNextSession = earningsToday and (hasReleaseTiming ? scheduledTime >= regularClose : excludeNextSessionIfUnknown)
+
+    // Carry across the next chart session, including weekends and market holidays.
+    var bool afterEarnings = false
+    if newSession
+        afterEarnings := affectsNextSession[1]
+    hideEarningsMarker := earningsToday or afterEarnings
+
+showMarker = barstate.isconfirmed and not na(percentile) and percentile >= minimumPercentile and not hideEarningsMarker
+
+// Translate the dropdown labels to Pine's shape constants.
+selectedShape = switch markerShape
+    'Triangle Up' => shape.triangleup
+    'Diamond' => shape.diamond
+    'Cross' => shape.cross
+    'X Cross' => shape.xcross
+    => shape.circle
+
+plotshape(showMarker, title = 'High RVOL Percentile', style = selectedShape, location = location.abovebar, color = markerColor, size = size.tiny, editable = false, display = display.pane)
