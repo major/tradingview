@@ -1,0 +1,168 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © JohnMuchow
+
+// CODE REUSE:
+// You are welcome to reuse this code as long as it is used in open-source indicators published
+// only on TradingView and a link to this indicator is included.
+//
+// You CANNOT use this code if published, in full or part, in Protected or Invite-only TradingView indicators.
+
+// Pine Script v6 port of LevelUpTools' release v24:
+// https://www.tradingview.com/script/cClLGtbd-RS-Line-Relative-Strength-Line-LevelUp/
+
+//@version=6
+indicator(title = "RS Line (Modified)", overlay = false, dynamic_requests = true)
+
+iIndex = input.symbol("SPX", title = "Index")
+// The headband's dynamic colors can suppress TradingView's automatic Style color picker.
+iRSLineColor = input.color(color.new(#5778E7, 1), title = "RS Line Color")
+
+const string markerGroup = "New High Markers"
+iShowRSMarker = input.bool(false, title = "RS New High Before Price", group = markerGroup, inline = "rs")
+iRSMarkerShape = input.string("Circle", title = "Shape", options = ["Circle", "Triangle Up", "Diamond", "Cross", "X-Cross"], group = markerGroup, inline = "rs")
+iShowPriceMarker = input.bool(false, title = "Price New High Before RS", group = markerGroup, inline = "price")
+iPriceMarkerShape = input.string("Circle", title = "Shape", options = ["Circle", "Triangle Up", "Diamond", "Cross", "X-Cross"], group = markerGroup, inline = "price")
+iMarkerCooldown = input.int(10, title = "Cooldown (Sessions)", minval = 0, group = markerGroup, tooltip = "After each marker, skip the next N daily bars for that marker type. A fresh high is required afterward. 0 disables the cooldown.")
+
+const string headbandGroup = "Performance Headband"
+iHeadbandShow = input.bool(true, title = "Show Performance Headband", group = headbandGroup)
+iHeadbandYear = input.bool(true, title = "1Y", group = headbandGroup, inline = "periods")
+iHeadbandHalfYear = input.bool(true, title = "6M", group = headbandGroup, inline = "periods")
+iHeadbandQuarter = input.bool(true, title = "3M", group = headbandGroup, inline = "periods", tooltip = "1Y: 252 daily sessions.\n6M: 126 daily sessions.\n3M: 63 daily sessions.")
+iHeadbandPosition = input.string("Top Center", title = "Position", options = ["Top Left", "Top Center", "Top Right", "Bottom Left", "Bottom Center", "Bottom Right"], group = headbandGroup)
+iHeadbandTextSize = input.string("Normal", title = "Text Size", options = ["Tiny", "Small", "Normal", "Large"], group = headbandGroup)
+
+// The original requests daily benchmark closes on all supported chart timeframes.
+benchmarkClose = request.security(iIndex, "1D", close, gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+ratio = (close / benchmarkClose) * 100
+
+supportedTimeframe = timeframe.isdaily or timeframe.isweekly or timeframe.ismonthly
+displayRSData = supportedTimeframe and syminfo.type != "index" and syminfo.type != "futures"
+
+plot(displayRSData ? ratio : na, title = "RS Line", color = iRSLineColor, linewidth = 1, editable = true)
+
+// The 40-session window includes today, so compare with up to 39 previous closes.
+highWindow = 40
+comparisonLength = math.min(bar_index + 1, highWindow - 1)
+priorRatioHigh = ta.highest(ratio, comparisonLength)[1]
+priorCloseHigh = ta.highest(close, comparisonLength)[1]
+rsHighBeforePrice = ratio > priorRatioHigh and close < priorCloseHigh
+priceHighBeforeRS = close > priorCloseHigh and ratio < priorRatioHigh
+showDailyMarkers = displayRSData and timeframe.isdaily and timeframe.multiplier == 1 and barstate.isconfirmed
+
+// Only a marker that fires starts its own cooldown.
+var int lastRSMarkerBar = na
+var int lastPriceMarkerBar = na
+rsCooldownReady = na(lastRSMarkerBar) or bar_index - lastRSMarkerBar > iMarkerCooldown
+priceCooldownReady = na(lastPriceMarkerBar) or bar_index - lastPriceMarkerBar > iMarkerCooldown
+showRSMarker = showDailyMarkers and iShowRSMarker and rsHighBeforePrice and rsCooldownReady
+showPriceMarker = showDailyMarkers and iShowPriceMarker and priceHighBeforeRS and priceCooldownReady
+
+if showRSMarker
+    lastRSMarkerBar := bar_index
+if showPriceMarker
+    lastPriceMarkerBar := bar_index
+
+rsMarkerShape = switch iRSMarkerShape
+    "Triangle Up" => shape.triangleup
+    "Diamond" => shape.diamond
+    "Cross" => shape.cross
+    "X-Cross" => shape.xcross
+    => shape.circle
+
+priceMarkerShape = switch iPriceMarkerShape
+    "Triangle Up" => shape.triangleup
+    "Diamond" => shape.diamond
+    "Cross" => shape.cross
+    "X-Cross" => shape.xcross
+    => shape.circle
+
+// Use the full recent range so a price-first marker clears the line even at an RS low.
+markerLength = math.min(bar_index + 1, highWindow)
+markerGap = (ta.highest(ratio, markerLength) - ta.lowest(ratio, markerLength)) * 0.05
+markerY = ratio + markerGap
+plotshape(showRSMarker ? markerY : na, title = "RS New High Before Price",
+    style = rsMarkerShape, location = location.absolute, color = color.green, size = size.tiny,
+    editable = true, display = display.pane)
+plotshape(showPriceMarker ? markerY : na, title = "Price New High Before RS",
+    style = priceMarkerShape, location = location.absolute, color = color.yellow, size = size.tiny,
+    editable = true, display = display.pane)
+
+const int yearSessions = 252
+const int halfYearSessions = 126
+const int quarterSessions = 63
+
+// Pair first, then count the stock's daily bars. Independent offsets can land on different
+// dates after an exchange holiday or a missing daily bar, even when both feeds have history.
+dailyPerformance() =>
+    // This nested request is daily-to-daily. Select the benchmark bar for this session even
+    // if its close time differs; the date guard still rejects a carried or future session.
+    [indexDay, indexPrice] = request.security(iIndex, "1D", [time_tradingday, close], gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_on)
+    float matchedIndexPrice = time_tradingday == indexDay and indexPrice > 0 ? indexPrice : na
+    bool paired = close > 0 and not na(matchedIndexPrice)
+    // Anchor all periods to the latest usable pair, even if today's benchmark is delayed.
+    [ta.valuewhen(paired, time_tradingday, 0), time_tradingday,
+         ta.valuewhen(paired, close, 0), ta.valuewhen(paired, matchedIndexPrice, 0),
+         ta.valuewhen(paired, close[yearSessions], 0), ta.valuewhen(paired, matchedIndexPrice[yearSessions], 0),
+         ta.valuewhen(paired, close[halfYearSessions], 0), ta.valuewhen(paired, matchedIndexPrice[halfYearSessions], 0),
+         ta.valuewhen(paired, close[quarterSessions], 0), ta.valuewhen(paired, matchedIndexPrice[quarterSessions], 0)]
+
+// Evaluate the complete snapshot on daily stock bars, including on weekly and monthly charts.
+[snapshotDay, latestStockDay, stockPrice, indexPrice, stockYearPrice, indexYearPrice, stockHalfYearPrice, indexHalfYearPrice, stockQuarterPrice, indexQuarterPrice] = request.security(syminfo.tickerid, "1D", dailyPerformance(), gaps = barmerge.gaps_off, lookahead = barmerge.lookahead_off)
+
+// Use the same rounded number for both the text and its color, including neutral zero.
+roundedPercent(float value) =>
+    math.sign(value) * math.round(math.abs(value) * 10) / 10.0
+
+// Format already-rounded values with an explicit sign for nonzero returns.
+signedPercent(float value) =>
+    string sign = value > 0 ? "+" : value < 0 ? "−" : ""
+    sign + str.tostring(math.abs(value), "0.0") + "%"
+
+// Render one horizon only when both endpoint pairs share a trading date and valid prices.
+writePerformanceCell(table headband, int column, string period, int sessions, float stockStart, float indexStart, string benchmark, string textSize) =>
+    bool pricesValid = stockPrice > 0 and stockStart > 0 and indexPrice > 0 and indexStart > 0
+    string cellText = period + "  —"
+    string detail = str.tostring(sessions) + " trading sessions\nRequires matching daily closes at both endpoints."
+    color background = color.new(#787B86, 90)
+    if pricesValid
+        float stockGrowth = stockPrice / stockStart
+        float indexGrowth = indexPrice / indexStart
+        float relative = roundedPercent(100 * (stockGrowth / indexGrowth - 1))
+        cellText := period + "  " + signedPercent(relative)
+        detail := str.tostring(sessions) + " trading sessions\nStock: " + signedPercent(roundedPercent(100 * (stockGrowth - 1))) + "\n" + benchmark + ": " + signedPercent(roundedPercent(100 * (indexGrowth - 1))) + "\nRS change: " + signedPercent(relative)
+        color tint = relative > 0 ? #26A69A : relative < 0 ? #EF5350 : #787B86
+        background := color.new(tint, 80)
+    table.cell(headband, column, 0, cellText, text_color = chart.fg_color, text_size = textSize, bgcolor = background, tooltip = detail)
+
+headbandPosition = switch iHeadbandPosition
+    "Top Left" => position.top_left
+    "Top Right" => position.top_right
+    "Bottom Left" => position.bottom_left
+    "Bottom Center" => position.bottom_center
+    "Bottom Right" => position.bottom_right
+    => position.top_center
+
+headbandTextSize = switch iHeadbandTextSize
+    "Tiny" => size.tiny
+    "Small" => size.small
+    "Large" => size.large
+    => size.normal
+
+yearColumns = iHeadbandYear ? 1 : 0
+halfYearColumns = iHeadbandHalfYear ? 1 : 0
+periodColumns = yearColumns + halfYearColumns + (iHeadbandQuarter ? 1 : 0)
+if barstate.islast and displayRSData and iHeadbandShow and periodColumns > 0
+    // Input changes restart the script, so the persistent table has exactly the active columns.
+    var table headband = table.new(headbandPosition, 1 + periodColumns, 1)
+    string benchmark = str.contains(iIndex, ":") ? str.substring(iIndex, str.pos(iIndex, ":") + 1) : iIndex
+    string asOf = na(snapshotDay) ? "" : str.format_time(snapshotDay, "yyyy-MM-dd", "UTC")
+    string dateLabel = not na(snapshotDay) and snapshotDay < latestStockDay ? " · " + asOf : ""
+    table.cell(headband, 0, 0, syminfo.ticker + " / " + benchmark + dateLabel, text_color = chart.fg_color, text_size = headbandTextSize,
+        bgcolor = color.new(#5778E7, 80), tooltip = "Change in the daily RS ratio versus " + iIndex + ". The current session can update before the close." + (na(snapshotDay) ? "\nNo matching daily closes." : "\nAs of " + asOf))
+    if iHeadbandYear
+        writePerformanceCell(headband, 1, "1Y", yearSessions, stockYearPrice, indexYearPrice, benchmark, headbandTextSize)
+    if iHeadbandHalfYear
+        writePerformanceCell(headband, 1 + yearColumns, "6M", halfYearSessions, stockHalfYearPrice, indexHalfYearPrice, benchmark, headbandTextSize)
+    if iHeadbandQuarter
+        writePerformanceCell(headband, 1 + yearColumns + halfYearColumns, "3M", quarterSessions, stockQuarterPrice, indexQuarterPrice, benchmark, headbandTextSize)
